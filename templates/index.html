@@ -1,0 +1,97 @@
+<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Binance Vadeli Bot</title>
+<style>
+body{font-family:system-ui;background:#0f141b;color:#e8edf2;margin:0 auto;padding:16px;max-width:1000px}
+section{background:#18202a;border-radius:10px;padding:14px;margin-bottom:12px;overflow-x:auto}
+input,select,button{background:#0f141b;color:#e8edf2;border:1px solid #344253;border-radius:6px;padding:7px}
+input[type=number]{width:76px}button{cursor:pointer;padding:9px 16px}
+label{display:inline-block;margin:4px 12px 4px 0;font-size:14px}
+.ind{border-top:1px solid #2a3543;padding:8px 0}.ind b{display:inline-block;width:160px}
+.tag{padding:3px 8px;border-radius:5px;background:#1f6f43}.tag.live{background:#a3342c}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:4px;border-top:1px solid #2a3543}
+pre{white-space:pre-wrap;font-size:12px}#msg{color:#ff7b72}.up{color:#3fb950}.down{color:#ff7b72}
+#btc{font-size:18px}small{color:#8b98a8}
+</style>
+<h2>Binance Vadeli Bot <span id="mode" class="tag"></span></h2>
+<section id="btcbox"><div id="btc">BTC: …</div><small id="guard"></small></section>
+<section><div id="summary">Yükleniyor…</div><p>
+<button onclick="act('baslat')">Başlat</button> <button onclick="act('durdur')">Durdur</button>
+<button onclick="if(confirm('Tüm açık pozisyonlar piyasa fiyatından kapatılsın mı?'))act('kapat')">Tüm pozisyonları kapat</button>
+<button onclick="if(confirm('Botun pozisyon kaydı silinsin mi? Borsada işlem yapılmaz.'))act('sifirla')">Kaydı sıfırla</button></p>
+<small>Durdur pozisyonları kapatmaz; borsadaki zarar durdur emirleri yerinde kalır.</small>
+<div id="msg"></div></section>
+<section><h3>Açık pozisyonlar</h3><table id="pos"></table></section>
+<section><h3>Taranan adaylar</h3><small>Düşen coinlerde dip (long), yükselenlerde tepe (short) aranır.</small><table id="cands"></table></section>
+<section><h3>İşlem ayarları</h3>
+<label>Mum <select id="interval">{% for i in intervals %}<option>{{i}}</option>{% endfor %}</select></label>
+<label>Teminat/işlem (USDT) <input type="number" id="teminat"></label>
+<label>Kaldıraç (1-10) <input type="number" id="kaldirac"></label>
+<label>En çok pozisyon <input type="number" id="max_pozisyon"></label>
+<label>Yön <select id="yon"><option value="ikisi">long ve short</option><option value="long">sadece long</option><option value="short">sadece short</option></select></label><br>
+<label>Zarar durdur % <input type="number" step="0.1" id="zarar_durdur"></label>
+<label>Kâr al % <input type="number" step="0.1" id="kar_al"></label>
+<label>İz süren stop % <input type="number" step="0.1" id="iz_suren"></label>
+<label>Günlük zarar sınırı (USDT) <input type="number" id="gunluk_zarar"></label>
+<p><small>Yüzdeler fiyat hareketidir (kaldıraçlı zarar = % × kaldıraç). Zarar durdur zorunlu. Diğerlerinde 0 = kapalı.</small></p></section>
+<section><h3>Tarayıcı</h3>
+<label>Asgari 24s hacim (milyon USDT) <input type="number" id="min_hacim"></label>
+<label>Düşen/yükselen sayısı <input type="number" id="adet"></label>
+<label>Tarama aralığı (sn) <input type="number" id="tarama_sn"></label><br>
+<label><input type="checkbox" id="pump_aktif"> Ani pump/dump tespiti</label>
+<label>Yüzde <input type="number" step="0.1" id="pump_yuzde"></label>
+<label>Süre (dk) <input type="number" id="pump_dk"></label></section>
+<section><h3>BTC koruması</h3>
+<label><input type="checkbox" id="btc_aktif"> Açık</label>
+<label>BTC şu kadar hareket ederse % <input type="number" step="0.1" id="btc_yuzde"></label>
+<label>şu sürede (dk) <input type="number" id="btc_dk"></label>
+<label>Sonra yeni işlem yok (dk) <input type="number" id="btc_bekleme"></label>
+<p><small>Sert düşüşte long'lar kapanır ve long açılmaz; sert yükselişte short'lar kapanır ve short açılmaz.</small></p></section>
+<section><h3>Sinyaller</h3>
+<label><input type="checkbox" id="oran_sinyali"> COIN/BTC oran grafiğine bak</label>
+<label><input type="checkbox" id="usdt_onay"> Coinin USDT grafiği de onaylasın</label><br>
+<label>Long için <select id="al_kurali"></select></label>
+<label>Short için <select id="sat_kurali"></select></label>
+<label>"En az" sayısı <input type="number" id="min_oy"></label>
+<div id="inds"></div><p><button onclick="save()">Ayarları kaydet</button></p></section>
+<section><h3>İşlemler (UTC)</h3><table id="trades"></table></section>
+<section><h3>Kayıtlar</h3><pre id="logs"></pre></section>
+<script>
+const META={{meta|tojson}}, $=id=>document.getElementById(id);
+const GEN=['interval','teminat','kaldirac','max_pozisyon','yon','zarar_durdur','kar_al','iz_suren','gunluk_zarar','min_hacim','adet','tarama_sn','pump_yuzde','pump_dk','btc_yuzde','btc_dk','btc_bekleme','al_kurali','sat_kurali','min_oy'];
+const FLAGS=['pump_aktif','btc_aktif','oran_sinyali','usdt_onay'];
+const NAMES={hizli:'Hızlı',yavas:'Yavaş',periyot:'Periyot',mod:'Mod',al_alti:'Al <',sat_ustu:'Sat >',sinyal:'Sinyal',sapma:'Sapma',d:'D',carpan:'Çarpan',esik:'Eşik'};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+for(const id of ['al_kurali','sat_kurali'])$(id).innerHTML='<option value="hepsi">hepsi onaylasın</option><option value="herhangi">herhangi biri yetsin</option><option value="en_az">en az N tanesi</option>';
+for(const [k,m] of Object.entries(META)){
+  let h=`<b>${m.ad}</b><label><input type="checkbox" id="${k}_al"> Long</label><label><input type="checkbox" id="${k}_sat"> Short</label>`;
+  for(const p in m.p) h+=`<label>${NAMES[p]} `+(p=='mod'?`<select id="${k}_${p}"><option value="kesisim">kesişim</option><option value="trend">trend yönü</option></select>`:`<input type="number" step="any" id="${k}_${p}">`)+'</label>';
+  const d=document.createElement('div');d.className='ind';d.innerHTML=h;$('inds').appendChild(d);
+}
+function fill(c){GEN.forEach(i=>$(i).value=c[i]);FLAGS.forEach(i=>$(i).checked=c[i]);
+  for(const k in META){const x=c.indikatorler[k];$(k+'_al').checked=x.al;$(k+'_sat').checked=x.sat;for(const p in x.p)$(k+'_'+p).value=x.p[p];}}
+let filled=false;
+const pc=v=>v==null?'':`<span class="${v>=0?'up':'down'}">${v>=0?'+':''}${v.toFixed(2)}%</span>`;
+function show(s){
+  if(!filled&&s.config){fill(s.config);filled=true}
+  $('mode').textContent=s.canli?'CANLI: GERÇEK PARA':'DENEME MODU';$('mode').className='tag'+(s.canli?' live':'');
+  const b=s.btc||{};
+  $('btc').innerHTML=`BTC: ${b.fiyat??'-'} ${pc(b.degisim)} <small>(son dakikalarda)</small>`;
+  $('guard').textContent=(b.long_engel_dk>0?`Long engelli (${b.long_engel_dk.toFixed(0)} dk) `:'')+(b.short_engel_dk>0?`Short engelli (${b.short_engel_dk.toFixed(0)} dk)`:'')||'BTC koruması: engel yok';
+  $('summary').textContent=`Durum: ${s.durum} | Bugün: ${s.gunluk_kz.toFixed(2)} | Toplam K/Z: ${s.toplam_kz.toFixed(2)} USDT`+(s.belirsiz?' | UYARI: sonucu belirsiz emir var':'');
+  $('pos').innerHTML='<tr><th>Parite</th><th>Yön</th><th>Giriş</th><th>Fiyat</th><th>Stop</th><th>Hedef</th><th>K/Z (kaldıraçlı)</th></tr>'+(s.pozisyonlar.map(p=>`<tr><td>${esc(p.symbol)}</td><td>${p.dir==1?'LONG':'SHORT'}</td><td>${p.entry}</td><td>${p.fiyat??''}</td><td>${p.stop}</td><td>${p.target??''}</td><td>${pc(p.kz_yuzde)}</td></tr>`).join('')||'<tr><td colspan=7>Açık pozisyon yok</td></tr>');
+  $('cands').innerHTML='<tr><th>Parite</th><th>Tür</th><th>Değişim</th><th>Aranan</th><th>Durum</th></tr>'+(s.adaylar.map(c=>`<tr title="${esc(c.not)}"><td>${esc(c.symbol)}</td><td>${esc(c.tur)}</td><td>${pc(c.degisim)}</td><td>${c.yon==1?'dip (long)':'tepe (short)'}</td><td>${esc(c.sinyal||'bekliyor')}</td></tr>`).join('')||'<tr><td colspan=5>Tarama bekleniyor (bot çalışırken dolar)</td></tr>');
+  $('trades').innerHTML='<tr><th>Zaman</th><th>Parite</th><th>İşlem</th><th>Fiyat</th><th>Miktar</th><th>K/Z</th></tr>'+s.islemler.map(t=>`<tr><td>${t.zaman}</td><td>${esc(t.parite)}</td><td>${esc(t.islem)}</td><td>${Number(t.fiyat).toPrecision(7)}</td><td>${Number(t.miktar).toPrecision(5)}</td><td>${t.kz==null?'':t.kz.toFixed(2)}</td></tr>`).join('');
+  $('logs').textContent=s.kayitlar.join('\n');
+}
+async function call(url,body){
+  const r=await fetch(url,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(r.redirected){location='/giris';return}
+  const j=await r.json();if(!r.ok){$('msg').textContent=j.hata;return}
+  if(body!==undefined)$('msg').textContent='Tamam';show(j);
+}
+const act=a=>call('/api/'+a,{});
+function save(){const c={indikatorler:{}};GEN.forEach(i=>c[i]=$(i).value);FLAGS.forEach(i=>c[i]=$(i).checked);
+  for(const k in META){const p={};for(const n in META[k].p)p[n]=$(k+'_'+n).value;c.indikatorler[k]={al:$(k+'_al').checked,sat:$(k+'_sat').checked,p};}
+  call('/api/ayar',c)}
+call('/api/durum');setInterval(()=>call('/api/durum'),5000);
+</script>
